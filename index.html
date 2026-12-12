@@ -58,6 +58,9 @@ const S=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2500)}
+// Built-in server link (office can still override with ?api=)
+const DEF_API='https://script.google.com/macros/s/AKfycbyW5u0IM_D64EK8dX_5umC86eWJJi6SkVMac9SReWetpVA-KE9_UMOfG1-kBlmLVi4NNw/exec';
+if(!J(K.api,''))S(K.api,DEF_API);
 // API link from ?api= once
 (function(){const u=new URLSearchParams(location.search).get('api');if(u){S(K.api,u);history.replaceState(null,'',location.pathname)}})();
 let SUP=J(K.sup,null),DAY=J(K.d,{}),OPT=J(K.o,{ph:false,gps:false}),camFor=null;
