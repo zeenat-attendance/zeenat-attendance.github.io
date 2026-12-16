@@ -1,0 +1,185 @@
+/**
+ * Zeenat Site Attendance - Google Apps Script backend (v2: employee types, office marking)
+ * Setup: Extensions > Apps Script in the Google Sheet, paste this file, Save,
+ * run setup() once, then Deploy > Manage deployments > Edit > New version.
+ */
+const SH = {sup: 'Supervisors', wrk: 'Workers', att: 'Attendance'};
+const HEAD = {
+  sup: ['Supervisor ID', 'Name', 'PIN', 'Site', 'Active (Y/N)', 'Class', 'Mobile'],
+  wrk: ['Worker ID', 'Name', 'Site', 'Mobile', 'Active (Y/N)', 'Added by', 'Added on', 'Type'],
+  att: ['Punch ID', 'Date', 'Site', 'Supervisor ID', 'Supervisor', 'Worker ID', 'Worker', 'Status', 'In Time', 'Out Time', 'OT Hours', 'Punch Time', 'Latitude', 'Longitude', 'Photo', 'Received At']
+};
+const SUP_TYPES = ['Supervisor 1st Class', 'Supervisor 2nd Class'];
+const WRK_TYPES = ['Munshi', 'Operator', 'Fireman', 'Welder', 'Driver', 'Labour'];
+
+function sheet_(k) {
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName(SH[k]);
+  if (!s) s = ss.insertSheet(SH[k]);
+  if (s.getLastRow() === 0) { s.appendRow(HEAD[k]); s.setFrozenRows(1); }
+  const n = HEAD[k].length;
+  if (s.getLastColumn() < n) s.getRange(1, 1, 1, n).setValues([HEAD[k]]);
+  s.getRange(1, 1, 1, n).setFontWeight('bold');
+  return s;
+}
+function setup() {
+  Object.keys(SH).forEach(sheet_);
+  const p = PropertiesService.getScriptProperties();
+  if (!p.getProperty('ADMIN_KEY')) p.setProperty('ADMIN_KEY', Utilities.getUuid().slice(0, 8).toUpperCase());
+  const ss = SpreadsheetApp.getActive(), d = ss.getSheetByName('Sheet1');
+  if (d && d.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(d);
+  p.setProperty('V2', 'Y');
+  Logger.log('Setup done. ADMIN KEY: ' + p.getProperty('ADMIN_KEY'));
+}
+function ensure_() { if (PropertiesService.getScriptProperties().getProperty('V2') !== 'Y') setup(); }
+
+function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function rows(name) { const s = SpreadsheetApp.getActive().getSheetByName(name), v = s.getDataRange().getValues(); v.shift(); return v; }
+function yes(v) { return String(v).trim().toUpperCase() !== 'N'; }
+function tm(v) { return v instanceof Date ? Utilities.formatDate(v, 'Asia/Kolkata', 'HH:mm') : String(v || ''); }
+function ds(v) { return v instanceof Date ? Utilities.formatDate(v, 'Asia/Kolkata', 'yyyy-MM-dd') : String(v); }
+const low = s => String(s || '').trim().toLowerCase();
+const supType = c => SUP_TYPES.indexOf(String(c)) >= 0 ? String(c) : 'Supervisor 1st Class';
+const wrkType = t => WRK_TYPES.indexOf(String(t)) >= 0 ? String(t) : 'Labour';
+
+function supAuth(id, pin) {
+  const r = rows(SH.sup).find(x => String(x[0]).trim().toUpperCase() === String(id || '').trim().toUpperCase());
+  if (!r || String(r[2]).trim() !== String(pin || '').trim()) return null;
+  if (!yes(r[4])) return {blocked: true};
+  return {id: String(r[0]).trim(), name: String(r[1]), site: String(r[3]), type: supType(r[5])};
+}
+// what a supervisor sees: himself first, then operators, firemen and labour at his site (no money, ever)
+function crewOf(s) {
+  const me = {id: s.id, name: s.name, type: s.type, self: 1};
+  return [me].concat(rows(SH.wrk).filter(x => yes(x[4]) && low(x[2]) === low(s.site))
+    .map(x => ({id: String(x[0]), name: String(x[1]), mobile: String(x[3] || ''), type: wrkType(x[7])}))
+    .sort((a, b) => WRK_TYPES.indexOf(a.type) - WRK_TYPES.indexOf(b.type) || a.name.localeCompare(b.name)));
+}
+function nextId(sheet, pre) {
+  const n = rows(sheet).map(x => String(x[0])).filter(x => x.toUpperCase().indexOf(pre) === 0).map(x => parseInt(x.replace(/\D/g, ''), 10) || 0);
+  return pre + String((n.length ? Math.max.apply(null, n) : 0) + 1).padStart(pre === 'W' ? 4 : 2, '0');
+}
+function savePhoto(b64, name) {
+  if (!b64) return '';
+  const it = DriveApp.getFoldersByName('Zeenat Attendance Photos');
+  const f = it.hasNext() ? it.next() : DriveApp.createFolder('Zeenat Attendance Photos');
+  const blob = Utilities.newBlob(Utilities.base64Decode(String(b64).replace(/^data:image\/\w+;base64,/, '')), 'image/jpeg', name + '.jpg');
+  return f.createFile(blob).getUrl();
+}
+function writePunches_(items, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(SH.att);
+  const have = new Set(rows(SH.att).map(x => String(x[0])));
+  const done = [];
+  (items || []).forEach(p => {
+    if (!p.pid) return;
+    if (!have.has(p.pid)) {
+      const photo = p.photo ? savePhoto(p.photo, p.date + '_' + (p.wid || p.wname) + '_' + p.pid) : '';
+      sh.appendRow([p.pid, p.date, p.site || s.site, s.id, s.name, p.wid || '', p.wname || '', p.st || 'P', p.inT || '', p.outT || '', Number(p.ot) || 0, p.time || '', p.lat || '', p.lng || '', photo, new Date()]);
+      have.add(p.pid);
+    }
+    done.push(p.pid);
+  });
+  return done;
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    ensure_();
+    const q = JSON.parse(e.postData.contents || '{}');
+    if (q.a === 'admin' || q.a === 'saveEmp' || q.a === 'mark' || q.a === 'bulkEmp') {
+      if (String(q.key || '') !== PropertiesService.getScriptProperties().getProperty('ADMIN_KEY')) return out({ok: false, err: 'Wrong admin key'});
+      return out(q.a === 'admin' ? admin(q) : q.a === 'saveEmp' ? saveEmp(q) : q.a === 'bulkEmp' ? bulkEmp(q) : mark(q));
+    }
+    const s = supAuth(q.sid, q.pin);
+    if (!s) return out({ok: false, err: 'Wrong Supervisor ID or PIN'});
+    if (s.blocked) return out({ok: false, err: 'This supervisor is blocked. Contact office.'});
+    if (q.a === 'login') return out({ok: true, sup: s, workers: crewOf(s), types: WRK_TYPES});
+    if (q.a === 'addWorker') {
+      const nm = String(q.name || '').trim(); if (!nm) return out({ok: false, err: 'Name required'});
+      const id = nextId(SH.wrk, 'W'), ty = wrkType(q.type);
+      SpreadsheetApp.getActive().getSheetByName(SH.wrk).appendRow([id, nm, s.site, String(q.mobile || ''), 'Y', s.id, new Date(), ty]);
+      return out({ok: true, worker: {id: id, name: nm, type: ty}, workers: crewOf(s)});
+    }
+    if (q.a === 'punch') {
+      const items = (q.items || []).map(p => Object.assign({}, p, {site: s.site}));
+      return out({ok: true, done: writePunches_(items, s), workers: crewOf(s)});
+    }
+    return out({ok: false, err: 'Unknown action'});
+  } catch (err) {
+    return out({ok: false, err: String(err)});
+  } finally { lock.releaseLock(); }
+}
+
+function emps_() {
+  const sup = rows(SH.sup).filter(r => r[0]).map(r => ({id: String(r[0]), name: String(r[1]), site: String(r[3]), active: yes(r[4]), type: supType(r[5]), mobile: String(r[6] || ''), sup: 1, hasPin: !!String(r[2]).trim()}));
+  const wrk = rows(SH.wrk).filter(r => r[0]).map(r => ({id: String(r[0]), name: String(r[1]), site: String(r[2]), active: yes(r[4]), type: wrkType(r[7]), mobile: String(r[3] || ''), addedBy: String(r[5] || '')}));
+  return sup.concat(wrk);
+}
+function admin(q) {
+  const from = q.from || '0000', to = q.to || '9999';
+  const m = {}; // latest punch per (date, worker) wins; office corrections come later so they win
+  rows(SH.att).forEach(r => {
+    const d = ds(r[1]); if (d < from || d > to) return;
+    const k = d + '|' + (r[5] || r[6]);
+    m[k] = {date: d, site: String(r[2]), sid: String(r[3]), sup: String(r[4]), wid: String(r[5]), wname: String(r[6]), st: String(r[7]), inT: tm(r[8]), outT: tm(r[9]), ot: Number(r[10]) || 0, time: tm(r[11]), lat: r[12], lng: r[13], photo: String(r[14] || '')};
+  });
+  const E = emps_();
+  return {ok: true, att: Object.keys(m).map(k => m[k]), emps: E,
+    sups: E.filter(x => x.sup).map(x => ({id: x.id, name: x.name, site: x.site, active: x.active})),
+    workers: E.filter(x => !x.sup).map(x => ({id: x.id, name: x.name, site: x.site, active: x.active}))};
+}
+// office adds or edits an employee (type decides which sheet; a supervisor needs a PIN)
+function saveEmp(q) {
+  const e = q.emp || {}, nm = String(e.name || '').trim(), site = String(e.site || '').trim();
+  if (!nm) return {ok: false, err: 'Name required'};
+  if (!site) return {ok: false, err: 'Pick a site'};
+  const isSup = SUP_TYPES.indexOf(e.type) >= 0, ss = SpreadsheetApp.getActive();
+  const s = ss.getSheetByName(isSup ? SH.sup : SH.wrk), v = s.getDataRange().getValues();
+  let row = 0;
+  if (e.id) for (let i = 1; i < v.length; i++) if (String(v[i][0]).toUpperCase() === String(e.id).toUpperCase()) row = i + 1;
+  if (e.id && !row) {
+    // type moved between supervisor and worker: not allowed, IDs differ
+    return {ok: false, err: 'A supervisor and a worker are kept apart. To change ' + nm + ' between them, add a new entry and switch the old one off.'};
+  }
+  const act = e.active === false ? 'N' : 'Y';
+  if (isSup) {
+    const pin = String(e.pin || '').trim();
+    if (!row && !/^\d{4,6}$/.test(pin)) return {ok: false, err: 'Set a 4 to 6 digit PIN for the supervisor'};
+    if (pin && !/^\d{4,6}$/.test(pin)) return {ok: false, err: 'PIN must be 4 to 6 digits'};
+    const id = row ? String(v[row - 1][0]) : nextId(SH.sup, 'S');
+    const vals = [id, nm, pin || String(v[row - 1][2]), site, act, e.type, String(e.mobile || '')];
+    if (row) s.getRange(row, 1, 1, 7).setValues([vals]); else s.appendRow(vals);
+    s.getRange(row || s.getLastRow(), 3).setNumberFormat('@').setValue(vals[2]);
+    return {ok: true, id: id, emps: emps_()};
+  }
+  const id = row ? String(v[row - 1][0]) : nextId(SH.wrk, 'W');
+  if (row) { s.getRange(row, 1, 1, 5).setValues([[id, nm, site, String(e.mobile || ''), act]]); s.getRange(row, 8).setValue(wrkType(e.type)); }
+  else s.appendRow([id, nm, site, String(e.mobile || ''), act, 'Office' + (q.by ? ' (' + q.by + ')' : ''), new Date(), wrkType(e.type)]);
+  return {ok: true, id: id, emps: emps_()};
+}
+// office loads many workers at once; a name already at the same site is matched, not added twice
+function bulkEmp(q) {
+  const s = SpreadsheetApp.getActive().getSheetByName(SH.wrk), have = {}, ids = {}, add = [];
+  rows(SH.wrk).forEach(r => { if (r[0]) have[low(r[1]) + '|' + low(r[2])] = String(r[0]); });
+  let n = rows(SH.wrk).map(x => parseInt(String(x[0]).replace(/\D/g, ''), 10) || 0).reduce((a, b) => Math.max(a, b), 0);
+  (q.list || []).forEach(e => {
+    const nm = String(e.name || '').trim(), site = String(e.site || '').trim(); if (!nm || !site) return;
+    const k = low(nm) + '|' + low(site);
+    if (have[k]) { ids[e.ref || k] = have[k]; return; }
+    const id = 'W' + String(++n).padStart(4, '0');
+    add.push([id, nm, site, String(e.mobile || ''), 'Y', 'Office (import)', new Date(), wrkType(e.type)]);
+    have[k] = id; ids[e.ref || k] = id;
+  });
+  if (add.length) s.getRange(s.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
+  return {ok: true, added: add.length, ids: ids};
+}
+// office marks or corrects attendance; the office user's name is recorded as who marked it
+function mark(q) {
+  const by = String(q.by || 'Office').slice(0, 40);
+  const items = (q.items || []).map(p => Object.assign({}, p, {pid: 'OFF-' + p.date + '-' + p.wid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)}));
+  const done = writePunches_(items, {id: 'OFFICE', name: 'Office: ' + by, site: ''});
+  return {ok: true, n: done.length};
+}
+
+function doGet() { return out({ok: true, app: 'Zeenat Site Attendance', v: 2}); }

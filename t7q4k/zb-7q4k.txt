@@ -1,0 +1,211 @@
+/**
+ * Zeenat Billing Cloud - Google Apps Script backend
+ * 1. In the Google Sheet "Zeenat Billing Cloud": Extensions > Apps Script, paste this file, Save.
+ * 2. Run setup() once and allow access.
+ * 3. Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
+ */
+const UH = ['User ID', 'Name', 'Role', 'Active (Y/N)', 'Salt', 'Hash', 'Last login'];
+const RH = ['Key', 'Updated by', 'Updated at', 'Rev', 'Deleted', 'Data'];
+const AH = ['Time', 'User ID', 'User', 'Action', 'Company', 'Ref', 'Detail'];
+const CO = {zts: 'Zeenat', ultra: 'Ultra'};
+
+function sh_(n, h) {
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName(n);
+  if (!s) { s = ss.insertSheet(n); s.appendRow(h); s.setFrozenRows(1); s.getRange(1, 1, 1, h.length).setFontWeight('bold'); }
+  return s;
+}
+function setup() {
+  sh_('Users', UH); sh_('Activity', AH); sh_('Records', RH);
+  const ss = SpreadsheetApp.getActive(), d = ss.getSheetByName('Sheet1');
+  if (d && d.getLastRow() === 0) ss.deleteSheet(d);
+  Logger.log('Setup done');
+}
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function doGet() { return out_({ok: true, app: 'Zeenat Billing Cloud'}); }
+function doPost(e) {
+  try {
+    const q = JSON.parse(e.postData.contents), f = API[q.a];
+    if (!f) return out_({ok: false, err: 'Unknown action'});
+    return out_(f(q));
+  } catch (x) { return out_({ok: false, err: String((x && x.message) || x)}); }
+}
+function hash_(salt, p) {
+  let h = salt + '|' + p;
+  for (let i = 0; i < 200; i++) h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt, Utilities.Charset.UTF_8));
+  return 'h' + h;
+}
+function users_() {
+  const v = sh_('Users', UH).getDataRange().getValues(), o = [];
+  for (let i = 1; i < v.length; i++) if (v[i][0]) o.push({row: i + 1, id: String(v[i][0]).trim().toLowerCase(), name: String(v[i][1]), role: String(v[i][2]) === 'Admin' ? 'Admin' : 'User', active: String(v[i][3]).toUpperCase() !== 'N', salt: v[i][4], hash: v[i][5], last: v[i][6]});
+  return o;
+}
+function sess_(q) {
+  const c = CacheService.getScriptCache(), id = q.t && c.get('t_' + q.t);
+  if (!id) throw new Error('SESSION');
+  const u = users_().find(x => x.id === id);
+  if (!u || !u.active) throw new Error('SESSION');
+  c.put('t_' + q.t, id, 21600);
+  return u;
+}
+function admin_(q) { const u = sess_(q); if (u.role !== 'Admin') throw new Error('Only Admin can do this'); return u; }
+function inr_(n) {
+  n = Math.round((+n || 0) * 100) / 100; const neg = n < 0; let [a, b] = Math.abs(n).toFixed(2).split('.');
+  let l = a.slice(-3), r = a.slice(0, -3); if (r) l = r.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + l;
+  return (neg ? '-' : '') + 'Rs ' + l + '.' + b;
+}
+function log_(u, action, co, ref, detail) {
+  sh_('Activity', AH).appendRow([Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss'), u.id || '', u.name || '', action, co ? (CO[co] || co) : '', ref || '', detail || '']);
+}
+function readRecs_() {
+  const s = sh_('Records', RH), v = s.getDataRange().getValues(), m = {};
+  for (let i = 1; i < v.length; i++) {
+    if (!v[i][0]) continue;
+    let val = null; try { val = JSON.parse(v[i].slice(5).map(c => String(c).replace(/^~/, '')).join('')); } catch (e) {}
+    m[v[i][0]] = {k: String(v[i][0]), row: i + 1, by: v[i][1], at: v[i][2], rev: +v[i][3] || 0, del: v[i][4] === 'Y', v: val};
+  }
+  return m;
+}
+function writeRec_(s, m, k, v, by, del) {
+  const p = PropertiesService.getScriptProperties(), rev = (+p.getProperty('REV') || 0) + 1;
+  p.setProperty('REV', String(rev));
+  const js = JSON.stringify(v), ch = [];
+  for (let i = 0; i < js.length; i += 45000) ch.push('~' + js.slice(i, i + 45000));
+  const now = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss'), old = m[k], row = old ? old.row : s.getLastRow() + 1;
+  const w = Math.max(s.getLastColumn(), 5 + ch.length), vals = [k, by, now, rev, del ? 'Y' : ''].concat(ch);
+  while (vals.length < w) vals.push('');
+  s.getRange(row, 1, 1, w).setNumberFormat('@').setValues([vals.map(String)]);
+  m[k] = {k, row, by, at: now, rev, del: !!del, v};
+  return m[k];
+}
+const norm_ = no => String(no || '').toUpperCase().replace(/\s/g, '').replace(/20(\d\d)-(\d\d)/, '$1-$2').replace(/\/0*(\d+)$/, '/$1');
+function renum_(m, co, v) {
+  const st = (m['set:' + co] && m['set:' + co].v) || {}, plain = st.nf === 'plain';
+  const ser = Object.values(m).filter(r => !r.del && r.v && r.k.indexOf('inv:' + co + ':') === 0 && (plain || r.v.fy === v.fy)).map(r => +r.v.serial || 0);
+  const mx = ser.length ? Math.max.apply(null, ser) : 0;
+  const n = plain ? Math.max(mx + 1, +st.start || 1) : (ser.length ? mx + 1 : (+st.start || 1));
+  v.serial = n; v.no = plain ? st.pre + '/' + String(n).padStart(3, '0') : st.pre + '/' + v.fy + '/' + n;
+}
+function describe_(k, v, old) {
+  const t = k.split(':')[0], co = k.split(':')[1];
+  if (t === 'inv') {
+    let d = ((v.cust && v.cust.name) || '') + ', total ' + inr_(v.total);
+    if (old && +old.total !== +v.total) d += ' (was ' + inr_(old.total) + ')';
+    return [old ? 'Invoice edited' : 'Invoice created', co, v.no, d];
+  }
+  if (t === 'pay') return [old ? 'Payment edited' : 'Payment added', co, v.no, 'Received ' + inr_(v.amt) + (+v.ded ? ', deduction ' + inr_(v.ded) : '') + (v.ref ? ', ref ' + v.ref : '') + ', date ' + v.date];
+  if (t === 'cust') return [old ? 'Customer edited' : 'Customer added', '', v.site || v.name, v.name];
+  if (t === 'set') return ['Company settings changed', co, '', ''];
+  if (t === 'lparty') return ['Ledger party names changed', '', '', ''];
+  if (k === 'seed') return ['Sheet bills loaded', '', '', (v.length || 0) + ' bills'];
+  if (k === 'att') return ['Attendance link set', '', '', ''];
+  if (t === 'sal') { const was = old && old.amt !== '' && old.amt != null ? ' (was ' + inr_(old.amt) + ')' : ''; return ['Salary set', '', k.split(':')[1], (v.amt === '' || v.amt == null ? 'cleared' : inr_(v.amt) + (v.b === 'd' ? ' per day' : ' per month')) + was]; }
+  if (t === 'de') { const p = k.split(':'); return ['Advance / remark', '', p[2] + ' ' + p[1], (v.site ? v.site + ', ' : '') + 'advance ' + inr_(v.adv) + (old && +old.adv !== +v.adv ? ' (was ' + inr_(old.adv) + ')' : '') + (v.rem ? ', ' + v.rem : '')]; }
+  if (t === 'exp') return [old ? 'Expense edited' : 'Expense added', '', v.site, (v.head || '') + ' ' + inr_(v.amt) + ', date ' + v.date + (v.to ? ', to ' + v.to : '') + (v.rem ? ', ' + v.rem : '')];
+  if (t === 'md') { const p = k.split(':'); return ['Month extra / deduction', '', p[2] + ' ' + p[1], 'extra ' + inr_(v.ex) + ', deduction ' + inr_(v.ded) + (v.rem ? ', ' + v.rem : '')]; }
+  if (t === 'einfo') return ['Bank details changed', '', k.split(':')[1], (v.bank || '') + (v.ac ? ' a/c ending ' + String(v.ac).slice(-4) : '')];
+  if (k === 'prcfg') return ['Salary settings changed', '', '', (v.div === '30' ? 'per day = salary / 30' : 'per day = salary / days in month') + (v.ot ? ', OT paid' : ', OT not paid')];
+  return ['Data changed', '', k, ''];
+}
+function applyPush_(u, q) {
+  const s = sh_('Records', RH), m = readRecs_(), admin = u.role === 'Admin', out = [], rejected = [], renum = [];
+  const now = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm');
+  (q.ups || []).forEach(x => {
+    const k = String(x.k), t = k.split(':')[0], v = x.v, old = m[k] && !m[k].del ? m[k].v : null;
+    if (!admin && !/^(inv|pay|cust|sal|de|exp|md|einfo):/.test(k) && k !== 'lparty') { rejected.push(k); return; }
+    if (t === 'inv' || t === 'pay' || t === 'cust' || t === 'sal' || t === 'de' || t === 'exp' || t === 'md' || t === 'einfo') {
+      v.cb = (old && old.cb) || u.name; v.ca = (old && old.ca) || now;
+      if (old) { v.eb = u.name; v.ea = now; } else { delete v.eb; delete v.ea; }
+    }
+    if (t === 'inv' && !old) {
+      const co = k.split(':')[1], n = norm_(v.no);
+      const dup = Object.values(m).some(r => !r.del && r.v && r.k !== k && r.k.indexOf('inv:' + co + ':') === 0 && norm_(r.v.no) === n);
+      if (dup) { const was = v.no; renum_(m, co, v); renum.push({was, no: v.no}); }
+    }
+    const r = writeRec_(s, m, k, v, u.name, false);
+    const d = describe_(k, v, old); log_(u, d[0], d[1], d[2], d[3]);
+    out.push({k, v, by: r.by, rev: r.rev});
+  });
+  (q.dels || []).forEach(k => {
+    const old = m[k];
+    if (!old || old.del) return;
+    if (!admin) { rejected.push(k); return; }
+    const r = writeRec_(s, m, k, old.v, u.name, true), t = k.split(':')[0], v = old.v || {};
+    log_(u, (t === 'inv' ? 'Invoice' : t === 'pay' ? 'Payment' : t === 'cust' ? 'Customer' : t === 'exp' ? 'Expense' : 'Record') + ' deleted', k.split(':')[1] in CO ? k.split(':')[1] : '', v.no || v.name || v.site || k, t === 'inv' ? inr_(v.total) : t === 'pay' || t === 'exp' ? inr_(v.amt) + (v.head ? ', ' + v.head + ', ' + v.date : '') : '');
+    out.push({k, del: 1, rev: r.rev});
+  });
+  return {ok: true, recs: out, rejected, renum, rev: +PropertiesService.getScriptProperties().getProperty('REV') || 0};
+}
+function withLock_(f) { const l = LockService.getScriptLock(); l.waitLock(30000); try { return f(); } finally { l.releaseLock(); } }
+
+const API = {
+  init(q) {
+    return withLock_(() => {
+      if (users_().length) throw new Error('Already set up');
+      const s = sh_('Users', UH);
+      q.users.forEach(x => { const salt = Utilities.getUuid(); s.appendRow([x.id, x.name, x.role, 'Y', salt, hash_(salt, x.p), '']); });
+      return applyPush_({id: 'system', name: 'System', role: 'Admin'}, {ups: q.recs || []});
+    });
+  },
+  login(q) {
+    const id = String(q.u || '').trim().toLowerCase(), c = CacheService.getScriptCache(), f = +c.get('f_' + id) || 0;
+    if (f >= 8) return {ok: false, err: 'Too many wrong tries. Wait 15 minutes or ask Admin.'};
+    const u = users_().find(x => x.id === id);
+    if (!u || !u.active || hash_(u.salt, String(q.p || '')) !== u.hash) {
+      c.put('f_' + id, String(f + 1), 900); log_({id, name: u ? u.name : ''}, 'Wrong password', '', '', '');
+      return {ok: false, err: 'Wrong User ID or password'};
+    }
+    c.remove('f_' + id);
+    const t = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    c.put('t_' + t, u.id, 21600);
+    sh_('Users', UH).getRange(u.row, 7).setValue(Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm'));
+    log_(u, 'Signed in', '', '', '');
+    return {ok: true, t, user: {id: u.id, name: u.name, role: u.role}};
+  },
+  logout(q) { try { const u = sess_(q); log_(u, 'Signed out', '', '', ''); } catch (e) {} CacheService.getScriptCache().remove('t_' + q.t); return {ok: true}; },
+  pull(q) {
+    const u = sess_(q), m = readRecs_(), since = +q.since || 0, recs = [];
+    Object.values(m).sort((a, b) => a.row - b.row).forEach(r => {
+      if (r.rev <= since || (since === 0 && r.del)) return;
+      recs.push(r.del ? {k: r.k, del: 1, rev: r.rev} : {k: r.k, v: r.v, by: r.by, rev: r.rev});
+    });
+    return {ok: true, user: {id: u.id, name: u.name, role: u.role}, recs, rev: +PropertiesService.getScriptProperties().getProperty('REV') || 0};
+  },
+  push(q) { const u = sess_(q); return withLock_(() => applyPush_(u, q)); },
+  changePw(q) {
+    const u = sess_(q);
+    if (hash_(u.salt, String(q.old || '')) !== u.hash) return {ok: false, err: 'Current password is wrong'};
+    if (String(q.p || '').length < 6) return {ok: false, err: 'Password must be at least 6 characters'};
+    const salt = Utilities.getUuid(); sh_('Users', UH).getRange(u.row, 5, 1, 2).setValues([[salt, hash_(salt, q.p)]]);
+    log_(u, 'Changed own password', '', '', ''); return {ok: true};
+  },
+  users(q) { admin_(q); return {ok: true, users: users_().map(x => ({id: x.id, name: x.name, role: x.role, active: x.active, last: x.last instanceof Date ? Utilities.formatDate(x.last, 'Asia/Kolkata', 'yyyy-MM-dd HH:mm') : String(x.last || '')}))}; },
+  setUser(q) {
+    const a = admin_(q), id = String(q.id || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{2,20}$/.test(id)) return {ok: false, err: 'User ID: 2-20 letters or numbers'};
+    const s = sh_('Users', UH), u = users_().find(x => x.id === id);
+    if (q.p && String(q.p).length < 6) return {ok: false, err: 'Password must be at least 6 characters'};
+    if (u && u.id === a.id && (q.active === false || q.role === 'User')) return {ok: false, err: 'You cannot disable or demote your own Admin login'};
+    if (!u) {
+      if (!q.p) return {ok: false, err: 'Set a password for the new user'};
+      const salt = Utilities.getUuid(); s.appendRow([id, q.name || id, q.role === 'Admin' ? 'Admin' : 'User', 'Y', salt, hash_(salt, q.p), '']);
+      log_(a, 'User added', '', id, (q.name || id) + ', ' + (q.role || 'User')); return {ok: true};
+    }
+    const ch = [];
+    if (q.name && q.name !== u.name) { s.getRange(u.row, 2).setValue(q.name); ch.push('name'); }
+    if (q.role && q.role !== u.role) { s.getRange(u.row, 3).setValue(q.role === 'Admin' ? 'Admin' : 'User'); ch.push('role ' + q.role); }
+    if (q.active !== undefined && q.active !== u.active) { s.getRange(u.row, 4).setValue(q.active ? 'Y' : 'N'); ch.push(q.active ? 'enabled' : 'disabled'); }
+    if (q.p) { const salt = Utilities.getUuid(); s.getRange(u.row, 5, 1, 2).setValues([[salt, hash_(salt, q.p)]]); ch.push('password reset'); }
+    log_(a, 'User changed', '', id, ch.join(', ')); return {ok: true};
+  },
+  activity(q) {
+    admin_(q);
+    const v = sh_('Activity', AH).getDataRange().getValues(), o = [], f = q.from || '', t = q.to || '9999';
+    for (let i = v.length - 1; i >= 1 && o.length < 2000; i--) {
+      const d = v[i][0] instanceof Date ? Utilities.formatDate(v[i][0], 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss') : String(v[i][0]);
+      if (d.slice(0, 10) < f || d.slice(0, 10) > t) continue;
+      o.push([d].concat(v[i].slice(1)));
+    }
+    return {ok: true, rows: o};
+  }
+};
