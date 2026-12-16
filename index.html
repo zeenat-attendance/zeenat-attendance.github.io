@@ -31,7 +31,7 @@ label{display:block;font-size:13px;color:#555;margin:8px 0 4px}input,select{widt
   <div class="err" id="lE"></div><button class="btn" onclick="login()">Login / लॉगिन करें</button></div>
  <div id="vMain" class="hide">
   <div class="card">
-   <div class="days"><button id="dT" onclick="setDay(0)">Today / आज</button><button id="dY" onclick="setDay(1)">Yesterday / कल</button></div>
+   <div class="days"><button id="dT" onclick="setDay(0)">Today / आज</button><button id="dY" onclick="setDay(1)">Yesterday / कल</button><button id="dO" onclick="pickDay()">Other date / तारीख</button></div><input type="date" id="dP" onchange="datePicked()" style="position:absolute;opacity:0;width:1px;height:1px;pointer-events:none">
    <div class="sum"><b id="cnt"></b><span id="sync"></span></div>
    <button class="btn alt" onclick="allP()">✓ Mark all Present / सब हाज़िर</button>
   </div>
@@ -68,6 +68,8 @@ function head(){$('hT').textContent=SUP.name;$('hS').textContent=(SUP.type?SUP.t
 function start(){if(!J(K.api,'')){show('vSetup');return}if(!SUP){show('vLogin');return}head();show('vMain');draw();sync();refreshCrew()}
 async function refreshCrew(){try{const r=await call({a:'login',sid:SUP.id,pin:SUP.pin});if(r.ok&&SUP){SUP={...SUP,...r.sup,workers:r.workers};S(K.sup,SUP);head();draw()}}catch(e){}}
 function setDay(b){BACK=b;draw()}
+function pickDay(){const p=$('dP'),t=new Date(),m=new Date(t.getFullYear(),t.getMonth()-1,1);p.max=dayStr(0);p.min=m.getFullYear()+'-'+pad(m.getMonth()+1)+'-01';p.value=curDay();if(p.showPicker)try{p.showPicker();return}catch(e){}p.style.pointerEvents='auto';p.focus();p.click()}
+function datePicked(){const v=$('dP').value;if(!v)return;const a=new Date(v+'T12:00:00'),t=new Date(dayStr(0)+'T12:00:00'),b=Math.round((t-a)/864e5);if(b<0){toast('Future date not allowed');return}BACK=b;draw();toast('Marking for / हाज़िरी: '+nice(v))}
 const curDay=()=>dayStr(BACK);
 const dayRec=()=>{const d=curDay();DAY[d]=DAY[d]||{};return DAY[d]};
 function queue(wid){const d=curDay(),x=dayRec()[wid],w=SUP.workers.find(z=>z.id===wid)||{name:''},n=new Date();
@@ -78,7 +80,7 @@ function setOt(wid,d){const r=dayRec();const x=r[wid];if(!x||x.st==='A')return;x
 function allP(){const r=dayRec();let n=0;SUP.workers.forEach(w=>{if(!r[w.id]||!r[w.id].st){r[w.id]={st:'P',ot:0};queue(w.id);n++}});draw();toast(n?n+' marked present / हाज़िर':'Everyone is already marked')}
 function tyHi(t){return ({Operator:'Operator / ऑपरेटर',Fireman:'Fireman / फायरमैन',Labour:'Labour / लेबर',Welder:'Welder / वेल्डर',Driver:'Driver / ड्राइवर',Munshi:'Munshi / मुंशी'})[t]||t||'Labour / लेबर'}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function draw(){if(!SUP)return;$('dT').classList.toggle('on',BACK===0);$('dY').classList.toggle('on',BACK===1);
+function draw(){if(!SUP)return;$('dT').classList.toggle('on',BACK===0);$('dY').classList.toggle('on',BACK===1);$('dO').classList.toggle('on',BACK>1);$('dO').textContent=BACK>1?nice(curDay()):'Other date / तारीख';
  const r=dayRec(),W=SUP.workers,f=$('srch').value.trim().toLowerCase();$('srch').classList.toggle('hide',W.length<15);
  let p=0,h=0,a=0;W.forEach(w=>{const s=(r[w.id]||{}).st;if(s==='P')p++;else if(s==='H')h++;else if(s==='A')a++});
  $('cnt').textContent=nice(curDay())+' · '+(p+h+a)+'/'+W.length+' marked';
