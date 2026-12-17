@@ -40,6 +40,20 @@ label{display:block;font-size:13px;color:#555;margin:8px 0 4px}input,select{widt
   <button class="btn alt" id="nwB" onclick="$('nwC').classList.remove('hide');this.classList.add('hide')">+ New worker / नया मज़दूर</button>
   <div class="card hide" id="nwC"><b>New worker / नया मज़दूर</b><label>Name / नाम</label><input id="nwN"><label>Work / काम</label><select id="nwT"><option>Operator</option><option>Fireman</option><option>Welder</option><option>Driver</option><option>Munshi</option><option selected>Labour</option></select>
    <div class="err" id="nwE"></div><button class="btn" onclick="addW()">Add / जोड़ें</button></div>
+  <button class="btn alt" id="njB" onclick="njOpen()">+ New Joining / नई जॉइनिंग</button>
+  <div class="card hide" id="njC"><b>New Joining / नई जॉइनिंग</b>
+   <label>Name / नाम *</label><input id="njN">
+   <label>Father Name / पिता का नाम *</label><input id="njF">
+   <label>Date of Birth / जन्म तिथि *</label><input id="njD" type="date">
+   <label>Address / पता *</label><textarea id="njA" rows="3" style="width:100%;padding:12px;font-size:17px;border:1px solid #bbb;border-radius:8px;font-family:inherit"></textarea>
+   <label>Aadhar Card No. / आधार नंबर *</label><input id="njAd" inputmode="numeric" maxlength="14" placeholder="12 digits">
+   <label>PAN Card No. / पैन नंबर</label><input id="njP" autocapitalize="characters" maxlength="10" placeholder="ABCDE1234F">
+   <label>Mobile / मोबाइल</label><input id="njM" inputmode="numeric" maxlength="10">
+   <label>Upload documents / दस्तावेज़ (Aadhar, PAN, photo...)</label><input id="njDoc" type="file" accept="image/*,application/pdf" multiple onchange="njFiles()" style="font-size:15px">
+   <div id="njL" style="font-size:13px;color:#444;margin-top:6px"></div>
+   <div class="err" id="njE"></div>
+   <button class="btn" id="njS" onclick="njSubmit()">Submit / जमा करें</button>
+   <button class="btn alt" onclick="njClose()">Cancel / रद्द करें</button></div>
   <p style="text-align:center;color:#666;font-size:13px">Tap P, ½ or A. It is sent to office by itself.<br>P, ½ या A दबाएँ। अपने आप ऑफिस चला जाएगा।</p>
  </div>
 </div>
@@ -96,6 +110,27 @@ async function sync(){if(syncing||!SUP)return;const Q=J(K.q,[]);if(!Q.length){dr
 async function addW(){$('nwE').textContent='';const name=$('nwN').value.trim();if(!name){$('nwE').textContent='Enter name / नाम डालें';return}
  try{const r=await call({a:'addWorker',sid:SUP.id,pin:SUP.pin,name,type:$('nwT').value});if(!r.ok){$('nwE').textContent=r.err;return}SUP.workers=r.workers;S(K.sup,SUP);$('nwN').value='';$('nwC').classList.add('hide');$('nwB').classList.remove('hide');toast(name+' added / जुड़ गया');draw()}catch(e){$('nwE').textContent='Needs internet / इंटरनेट चाहिए'}}
 (function(){const lim=dayStr(15);Object.keys(DAY).forEach(d=>{if(d<lim)delete DAY[d]});S(K.d,DAY)})();
+let NJF=[];
+function njOpen(){$('njC').classList.remove('hide');$('njB').classList.add('hide');$('njC').scrollIntoView({behavior:'smooth'})}
+function njClose(){['njN','njF','njD','njA','njAd','njP','njM','njDoc'].forEach(i=>$(i).value='');NJF=[];$('njL').textContent='';$('njE').textContent='';$('njC').classList.add('hide');$('njB').classList.remove('hide')}
+function njImg(f){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const m=1600,k=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',0.8))};im.onerror=()=>ok(r.result);im.src=r.result};r.onerror=no;r.readAsDataURL(f)})}
+function njRaw(f){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)})}
+async function njFiles(){const fs=[...$('njDoc').files];$('njL').textContent='Reading files...';
+ for(const f of fs){if(f.type==='application/pdf'&&f.size>8e6){alert(f.name+' is too big (max 8 MB)');continue}
+  const isImg=/^image\//.test(f.type),data=isImg?await njImg(f):await njRaw(f);
+  NJF.push({name:isImg?f.name.replace(/\.[^.]+$/,'')+'.jpg':f.name,type:isImg?'image/jpeg':(f.type||'application/pdf'),data})}
+ $('njDoc').value='';njList()}
+function njList(){$('njL').innerHTML=NJF.map((f,i)=>`📎 ${esc(f.name)} <a href="#" onclick="NJF.splice(${i},1);njList();return false" style="color:#b42318">remove</a>`).join('<br>')+(NJF.length?'<br><small>Add more files if needed / और फ़ाइलें जोड़ सकते हैं</small>':'')}
+async function njSubmit(){const v=i=>$(i).value.trim(),E=$('njE');E.textContent='';
+ const j={name:v('njN'),father:v('njF'),dob:v('njD'),addr:v('njA'),aadhar:v('njAd').replace(/\s/g,''),pan:v('njP').toUpperCase(),mobile:v('njM')};
+ if(!j.name||!j.father||!j.dob||!j.addr||!j.aadhar){E.textContent='Fill all * fields / सभी * भरें';return}
+ if(!/^\d{12}$/.test(j.aadhar)){E.textContent='Aadhar must be 12 digits / आधार 12 अंक';return}
+ if(j.pan&&!/^[A-Z]{5}\d{4}[A-Z]$/.test(j.pan)){E.textContent='PAN looks wrong (ABCDE1234F) / पैन गलत';return}
+ if(!NJF.length&&!confirm('No documents uploaded. Submit anyway? / बिना दस्तावेज़ जमा करें?'))return;
+ const b=$('njS');b.disabled=true;b.textContent='Sending... / भेज रहे हैं';
+ try{const r=await call({a:'joinAdd',sid:SUP.id,pin:SUP.pin,jid:'J-'+SUP.id+'-'+Date.now(),j,files:NJF});
+  if(!r.ok){E.textContent=r.err;return}toast(j.name+' submitted / जमा हो गया');njClose()}
+ catch(e){E.textContent='Needs internet. Try again. / इंटरनेट चाहिए'}finally{b.disabled=false;b.textContent='Submit / जमा करें'}}
 window.addEventListener('online',sync);setInterval(sync,60000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 start();
