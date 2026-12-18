@@ -77,11 +77,11 @@ function show(v){['vSetup','vLogin','vMain'].forEach(x=>$(x).classList.toggle('h
 function saveApi(){const u=$('apiIn').value.trim();if(!/^https:\/\/script\.google\.com\//.test(u))return alert('Enter the link given by the office');S(K.api,u);start()}
 async function call(q){const r=await fetch(J(K.api,''),{method:'POST',body:JSON.stringify(q)});return r.json()}
 async function login(){$('lE').textContent='';const sid=$('sid').value.trim().toUpperCase(),pin=$('pin').value.trim();if(!sid||!pin){$('lE').textContent='Enter ID and PIN / आईडी और पिन डालें';return}
- try{const r=await call({a:'login',sid,pin});if(!r.ok){$('lE').textContent=r.err;return}SUP={...r.sup,pin,workers:r.workers};S(K.sup,SUP);start()}catch(e){$('lE').textContent='No internet. Login needs internet the first time. / इंटरनेट चालू करें'}}
+ try{const r=await call({a:'login',sid,pin});if(!r.ok){$('lE').textContent=r.err;return}SUP={...r.sup,pin,workers:(r.workers||[]).filter(w=>!w.self)};S(K.sup,SUP);start()}catch(e){$('lE').textContent='No internet. Login needs internet the first time. / इंटरनेट चालू करें'}}
 function logout(){if(J(K.q,[]).length&&!confirm('Some attendance is not sent yet. It will stay on this phone. Logout?'))return;SUP=null;localStorage.removeItem(K.sup);start()}
 function head(){$('hT').textContent=SUP.name;$('hS').textContent=(SUP.type?SUP.type+' · ':'')+SUP.site}
-function start(){if(!J(K.api,'')){show('vSetup');return}if(!SUP){show('vLogin');return}head();show('vMain');draw();sync();refreshCrew()}
-async function refreshCrew(){try{const r=await call({a:'login',sid:SUP.id,pin:SUP.pin});if(r.ok&&SUP){SUP={...SUP,...r.sup,workers:r.workers};S(K.sup,SUP);head();draw()}}catch(e){}}
+function start(){if(SUP&&SUP.workers)SUP.workers=SUP.workers.filter(w=>!w.self);if(!J(K.api,'')){show('vSetup');return}if(!SUP){show('vLogin');return}head();show('vMain');draw();sync();refreshCrew()}
+async function refreshCrew(){try{const r=await call({a:'login',sid:SUP.id,pin:SUP.pin});if(r.ok&&SUP){SUP={...SUP,...r.sup,workers:(r.workers||[]).filter(w=>!w.self)};S(K.sup,SUP);head();draw()}}catch(e){}}
 function setDay(b){BACK=b;draw()}
 function pickDay(){const p=$('dP'),t=new Date(),m=new Date(t.getFullYear(),t.getMonth()-1,1);p.max=dayStr(0);p.min=m.getFullYear()+'-'+pad(m.getMonth()+1)+'-01';p.value=curDay();if(p.showPicker)try{p.showPicker();return}catch(e){}p.style.pointerEvents='auto';p.focus();p.click()}
 function datePicked(){const v=$('dP').value;if(!v)return;const a=new Date(v+'T12:00:00'),t=new Date(dayStr(0)+'T12:00:00'),b=Math.round((t-a)/864e5);if(b<0){toast('Future date not allowed');return}BACK=b;draw();toast('Marking for / हाज़िरी: '+nice(v))}
@@ -93,8 +93,8 @@ function queue(wid){const d=curDay(),x=dayRec()[wid],w=SUP.workers.find(z=>z.id=
 function setSt(wid,st){const r=dayRec();r[wid]={...(r[wid]||{}),st,ot:st==='A'?0:(r[wid]&&r[wid].ot)||0};queue(wid);draw()}
 function setOt(wid,d){const r=dayRec();const x=r[wid];if(!x||x.st==='A')return;x.ot=Math.max(0,Math.min(24,(x.ot||0)+d));queue(wid);draw()}
 function setHr(wid,d){const r=dayRec(),h=Math.max(0,Math.min(24,((r[wid]&&r[wid].ot)||0)+d));r[wid]={st:h>0?'P':'A',ot:h};queue(wid);draw()}
-function allP(){const r=dayRec();let n=0;SUP.workers.forEach(w=>{if(w.type==='Trolley')return;if(!r[w.id]||!r[w.id].st){r[w.id]={st:'P',ot:0};queue(w.id);n++}});draw();toast(n?n+' marked present / हाज़िर':'Everyone is already marked')}
-function tyHi(t){return ({Operator:'Operator / ऑपरेटर',Fireman:'Fireman / फायरमैन',Labour:'Labour / लेबर',Welder:'Welder / वेल्डर',Driver:'Driver / ड्राइवर',Supervisor:'Supervisor / सुपरवाइज़र',Munshi:'Supervisor / सुपरवाइज़र',Tractor:'Tractor / ट्रैक्टर',Trolley:'Trolley hours / ट्रॉली घंटे'})[t]||t||'Labour / लेबर'}
+function allP(){const r=dayRec();let n=0;SUP.workers.forEach(w=>{if(w.type==='Trolley'||w.type==='Tractor')return;if(!r[w.id]||!r[w.id].st){r[w.id]={st:'P',ot:0};queue(w.id);n++}});draw();toast(n?n+' marked present / हाज़िर':'Everyone is already marked')}
+function tyHi(t){return ({Operator:'Operator / ऑपरेटर',Fireman:'Fireman / फायरमैन',Labour:'Labour / लेबर',Welder:'Welder / वेल्डर',Driver:'Driver / ड्राइवर',Supervisor:'Supervisor / सुपरवाइज़र',Munshi:'Supervisor / सुपरवाइज़र',Tractor:'Tractor hours / ट्रैक्टर घंटे',Trolley:'Trolley hours / ट्रॉली घंटे'})[t]||t||'Labour / लेबर'}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function draw(){if(!SUP)return;$('dT').classList.toggle('on',BACK===0);$('dY').classList.toggle('on',BACK===1);$('dO').classList.toggle('on',BACK>1);$('dO').textContent=BACK>1?nice(curDay()):'Other date / तारीख';
  const r=dayRec(),W=SUP.workers,f=$('srch').value.trim().toLowerCase();$('srch').classList.toggle('hide',W.length<15);
@@ -103,7 +103,7 @@ function draw(){if(!SUP)return;$('dT').classList.toggle('on',BACK===0);$('dY').c
  $('list').innerHTML=W.filter(w=>!f||w.name.toLowerCase().includes(f)).map(w=>{const x=r[w.id]||{};
   return `<div class="w"><div class="who"><div class="nm">${esc(w.name)}</div><span class="ty ty${w.self?'S':(w.type||'L').charAt(0)}">${esc(w.self?'Me / मैं':tyHi(w.type))}</span>${x.st&&x.st!=='A'&&w.type!=='Tractor'&&w.type!=='Trolley'?`<div class="ot">OT <button onclick="setOt('${w.id}',-1)">−</button><span>${x.ot||0}</span><button onclick="setOt('${w.id}',1)">+</button> hrs</div>`:''}
   </div>
-  ${w.type==='Trolley'?`<div class="hr"><button onclick="setHr('${w.id}',-1)">−</button><span>${x.st?x.ot||0:'–'}<small>hrs / घंटे</small></span><button onclick="setHr('${w.id}',1)">+</button></div>`:`<div class="st"><button class="P ${x.st==='P'?'on':''}" onclick="setSt('${w.id}','P')">P</button>${w.type==='Tractor'?'':`<button class="H ${x.st==='H'?'on':''}" onclick="setSt('${w.id}','H')">½</button>`}<button class="A ${x.st==='A'?'on':''}" onclick="setSt('${w.id}','A')">A</button></div>`}</div>`}).join('')||'<div class="card">No workers yet. Add them below. / नीचे से जोड़ें।</div>';
+  ${w.type==='Trolley'||w.type==='Tractor'?`<div class="hr"><button onclick="setHr('${w.id}',-1)">−</button><span>${x.st?x.ot||0:'–'}<small>hrs / घंटे</small></span><button onclick="setHr('${w.id}',1)">+</button></div>`:`<div class="st"><button class="P ${x.st==='P'?'on':''}" onclick="setSt('${w.id}','P')">P</button>${w.type==='Tractor'?'':`<button class="H ${x.st==='H'?'on':''}" onclick="setSt('${w.id}','H')">½</button>`}<button class="A ${x.st==='A'?'on':''}" onclick="setSt('${w.id}','A')">A</button></div>`}</div>`}).join('')||'<div class="card">No workers yet. Add them below. / नीचे से जोड़ें।</div>';
  const q=J(K.q,[]).length,s=$('sync');s.textContent=q?'⏳ '+q+' to send':'✓ Sent / भेज दिया';s.style.background=q?'#fde68a':'#bbf7d0'}
 let syncing=false;
 async function sync(){if(syncing||!SUP)return;const Q=J(K.q,[]);if(!Q.length){draw();return}syncing=true;
