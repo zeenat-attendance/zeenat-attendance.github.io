@@ -376,8 +376,8 @@ body.nonadmin nav button[data-t=set],body.nonadmin nav button[data-t=act],body.n
     <p class="muted">Save all billing and attendance data and the app files into a private GitHub repository. Each backup goes in a new folder under backups/.</p>
     <div class="grid">
       <div style="grid-column:span 2"><label>GitHub repository (owner/repo)</label><input id="ghRepo" placeholder="abdulkalam07863/zeenat-backup"></div>
-      <div><label>Branch</label><input id="ghBranch" placeholder="main"></div>
-      <div><label>GitHub token (stored only in this browser)</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input id="ghTok" type="password" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="btn alt" id="ghTokBtn" onclick="ghToggleTok()" style="padding:7px 10px;white-space:nowrap" aria-label="Show GitHub token">Show</button></div></div>
+      <div style="grid-column:span 2"><label>Branch</label><input id="ghBranch" placeholder="main"></div>
+      <div style="grid-column:span 4"><label>GitHub token (stored only in this browser)</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input id="ghTok" type="password" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="btn alt" id="ghTokBtn" onclick="ghToggleTok()" style="padding:7px 10px;white-space:nowrap" aria-label="Show GitHub token">Show</button></div></div>
     </div>
     <div class="row" style="margin-top:8px">
       <button class="btn alt" onclick="ghSaveCfg()">Save GitHub settings</button>
