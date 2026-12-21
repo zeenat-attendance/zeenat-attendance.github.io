@@ -377,7 +377,7 @@ body.nonadmin nav button[data-t=set],body.nonadmin nav button[data-t=act],body.n
     <div class="grid">
       <div style="grid-column:span 2"><label>GitHub repository (owner/repo)</label><input id="ghRepo" placeholder="abdulkalam07863/zeenat-backup"></div>
       <div><label>Branch</label><input id="ghBranch" placeholder="main"></div>
-      <div><label>GitHub token (stored only in this browser)</label><input id="ghTok" type="password" autocomplete="off"></div>
+      <div><label>GitHub token (stored only in this browser)</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input id="ghTok" type="password" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="btn alt" id="ghTokBtn" onclick="ghToggleTok()" style="padding:7px 10px;white-space:nowrap" aria-label="Show GitHub token">Show</button></div></div>
     </div>
     <div class="row" style="margin-top:8px">
       <button class="btn alt" onclick="ghSaveCfg()">Save GitHub settings</button>
@@ -586,6 +586,13 @@ document.addEventListener('DOMContentLoaded',function(){if(sessionStorage.getIte
     if(b&&!b.value)b.value=c.branch||'main';
     if(t&&!t.value)t.value=c.token||'';
   }
+  window.ghToggleTok=function(){
+    var t=document.getElementById('ghTok'),b=document.getElementById('ghTokBtn');
+    if(!t)return;
+    var show=t.type==='password';
+    t.type=show?'text':'password';
+    if(b){b.textContent=show?'Hide':'Show';b.setAttribute('aria-label',show?'Hide GitHub token':'Show GitHub token')}
+  };
   function b64(u8){var s='',C=0x8000;for(var i=0;i<u8.length;i+=C)s+=String.fromCharCode.apply(null,u8.subarray(i,i+C));return btoa(s)}
   function encText(t){return b64(new TextEncoder().encode(t))}
   async function ghApi(tok,method,path,body){
