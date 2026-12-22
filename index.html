@@ -111,6 +111,7 @@ async function sync(){if(syncing||!SUP)return;const Q=J(K.q,[]);if(!Q.length){dr
    const done=new Set(r.done);S(K.q,J(K.q,[]).filter(p=>!done.has(p.pid)));
    if(r.workers){SUP.workers=r.workers;S(K.sup,SUP)}}}catch(e){}finally{syncing=false;draw()}}
 async function addW(){$('nwE').textContent='';const name=$('nwN').value.trim();if(!name){$('nwE').textContent='Enter name / नाम डालें';return}
+ const nm=x=>String(x||'').replace(/\s+/g,' ').trim().toLowerCase();if(SUP.workers.some(w=>nm(w.name)===nm(name))){$('nwE').textContent='This name is already in the list / यह नाम पहले से है';return}
  try{const r=await call({a:'addWorker',sid:SUP.id,pin:SUP.pin,name,type:$('nwT').value});if(!r.ok){$('nwE').textContent=r.err;return}SUP.workers=r.workers;S(K.sup,SUP);$('nwN').value='';$('nwC').classList.add('hide');$('nwB').classList.remove('hide');toast(name+' added / जुड़ गया');draw()}catch(e){$('nwE').textContent='Needs internet / इंटरनेट चाहिए'}}
 (function(){const lim=dayStr(15);Object.keys(DAY).forEach(d=>{if(d<lim)delete DAY[d]});S(K.d,DAY)})();
 let NJF=[];
