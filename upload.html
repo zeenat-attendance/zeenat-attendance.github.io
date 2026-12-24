@@ -21,7 +21,7 @@ th,td{border:1px solid #dde3ec;padding:0;text-align:center}
 th{background:#eef2f7;position:sticky;top:0;z-index:1;padding:4px}
 td.nm{text-align:left;padding:2px 4px;white-space:nowrap;background:#fff;position:sticky;left:0}
 td input{width:26px;border:0;text-align:center;padding:4px 0;border-radius:0;background:transparent;text-transform:uppercase}
-td.same{background:#eef8ef}td.diff{background:#dbe9ff}td.uns{background:#ffe9a8}td.new{background:#fff}
+td.same{background:#eef8ef}td.diff{background:#dbe9ff}td.uns{background:#ffe9a8}td.new{background:#fff}td.kept{background:#e9e9e9;color:#888}
 td.tot{padding:2px 6px;font-weight:600}
 .legend span{display:inline-block;padding:2px 8px;margin-right:6px;border-radius:4px;font-size:12px}
 small{color:#667}
@@ -48,10 +48,10 @@ small{color:#667}
 </div>
 <div class="card" id="prev" style="display:none">
   <div class="row" style="justify-content:space-between">
-    <div class="legend"><span style="background:#eef8ef">same as app</span><span style="background:#dbe9ff">will change</span><span style="background:#ffe9a8">unsure, please check</span>
+    <div class="legend"><span style="background:#eef8ef">same as app</span><span style="background:#dbe9ff">will be added</span><span style="background:#e9e9e9">already in app, kept</span><span style="background:#ffe9a8">unsure, please check</span>
       <small>Codes: P present, D double duty (PP, 2 days), A absent, H holiday, W week off. Blank = leave as is.</small></div>
     <div class="row">
-      <div><label>Save mode</label><select id="mode" onchange="paint()"><option value="over">Make app match the register</option><option value="blank">Only fill days missing in app</option></select></div>
+      <div><label>Save mode</label><select id="mode" onchange="paint()"><option value="blank" selected>Only fill days missing in app (keep existing)</option><option value="over">Overwrite: make app match the register</option></select></div>
       <button onclick="saveAll()" id="saveBtn">Save to app</button>
     </div>
   </div>
@@ -117,7 +117,7 @@ function paint(){
   const C=crew(),mode=$('mode').value;let h='<tr><th>Register name</th><th>App worker</th>';for(let d=1;d<=DAYS;d++)h+='<th>'+d+'</th>';h+='<th>Days</th></tr>';
   ROWS.forEach((r,i)=>{h+=`<tr><td class="nm">${esc(r.name)}</td><td class="nm"><select onchange="ROWS[${i}].wid=this.value;paint()"><option value="">- skip -</option><option value="NEW" ${r.wid==='NEW'?'selected':''}>+ add as new worker</option>${C.map(w=>`<option value="${w.id}" ${w.id===r.wid?'selected':''}>${esc(w.name)} (${w.id})</option>`).join('')}</select></td>`;
     let tot=0;for(let d=1;d<=DAYS;d++){const v=r.days[d]||'',a=appSt(r.wid,d);tot+=v==='D'?2:(v==='P'||v==='W')?1:0;
-      let cl='new';if(v){cl=a===v?'same':(mode==='blank'&&a?'same':'diff')}if(r.unsure.includes(String(d)))cl='uns';
+      let cl='new';if(v){cl=a===v?'same':(mode==='blank'&&a?'kept':'diff')}if(r.unsure.includes(String(d))&&cl!=='kept'&&cl!=='same')cl='uns';
       h+=`<td class="${cl}" title="App: ${a||'none'}"><input value="${v}" maxlength="1" onchange="setC(${i},${d},this.value)"></td>`}
     h+=`<td class="tot">${tot}</td></tr>`});
   $('tbl').innerHTML=h}
@@ -127,6 +127,7 @@ async function saveAll(){
   ROWS.forEach(r=>{if(!r.wid)return;if(r.wid==='NEW')newW++;for(const [d,v] of Object.entries(r.days)){if(!v)continue;const a=r.wid==='NEW'?null:appSt(r.wid,d);if(a===v)continue;if(mode==='blank'&&a)continue;todo.push({r,d,v})}});
   const uns=ROWS.reduce((n,r)=>n+(r.wid?r.unsure.length:0),0);
   if(!todo.length)return msg('Nothing to change: the app already matches.','ok');
+  if(mode==='over'&&!confirm('Overwrite mode will replace days already in the app. Continue?'))return;
   if(!confirm(`Save ${todo.length} day entries for ${site}${newW?' and add '+newW+' new worker(s)':''}?`+(uns?`\n${uns} yellow cells are still unchecked.`:'')))return;
   $('saveBtn').disabled=true;
   try{for(const r of ROWS){if(r.wid!=='NEW')continue;const j=await api({a:'saveEmp',by:'Upload',emp:{id:'',name:r.name,type:'Labour',site,mobile:'',pin:'',active:true}});r.wid=j.id}
