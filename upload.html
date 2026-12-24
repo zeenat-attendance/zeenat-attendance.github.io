@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Upload Attendance - Zeenat</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#f4f6f9;color:#1d2433}
+header{background:#14365d;color:#fff;padding:12px 18px;display:flex;align-items:center;gap:14px}
+header h1{font-size:18px;margin:0;flex:1}header a{color:#cfe3ff;font-size:13px}
+main{padding:16px;max-width:1500px;margin:auto}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 3px #0002;padding:14px 16px;margin-bottom:14px}
+label{font-size:12px;color:#556;display:block;margin-bottom:3px}
+input,select,button{font:inherit;padding:7px 9px;border:1px solid #c8cfdb;border-radius:6px}
+button{background:#14365d;color:#fff;border:0;cursor:pointer}button.sec{background:#e6ebf2;color:#14365d}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+#msg{margin-top:8px;font-size:14px}.err{color:#b3261e}.ok{color:#1b7f3b}
+.wrap{overflow:auto;max-height:70vh}
+table{border-collapse:collapse;font-size:12px}
+th,td{border:1px solid #dde3ec;padding:0;text-align:center}
+th{background:#eef2f7;position:sticky;top:0;z-index:1;padding:4px}
+td.nm{text-align:left;padding:2px 4px;white-space:nowrap;background:#fff;position:sticky;left:0}
+td input{width:26px;border:0;text-align:center;padding:4px 0;border-radius:0;background:transparent;text-transform:uppercase}
+td.same{background:#eef8ef}td.diff{background:#dbe9ff}td.uns{background:#ffe9a8}td.new{background:#fff}
+td.tot{padding:2px 6px;font-weight:600}
+.legend span{display:inline-block;padding:2px 8px;margin-right:6px;border-radius:4px;font-size:12px}
+small{color:#667}
+</style></head><body>
+<header><h1>Upload Attendance (photo, PDF or Excel)</h1><a href="billing/">Office app</a></header>
+<main>
+<div class="card" id="cfgBox" style="display:none">
+  <div class="row">
+    <div style="flex:2"><label>Server link (Apps Script Web app URL)</label><input id="cUrl" style="width:100%"></div>
+    <div><label>Admin key</label><input id="cKey" type="password"></div>
+    <button onclick="saveCfg()">Save</button>
+  </div>
+  <small>Same link and key as in the office app settings.</small>
+</div>
+<div class="card">
+  <div class="row">
+    <div><label>Site</label><select id="site"><option value="">Loading...</option></select></div>
+    <div><label>Month</label><input id="month" type="month"></div>
+    <div><label>Register file(s)</label><input id="file" type="file" multiple accept="image/*,.pdf,.xlsx,.xls,.csv"></div>
+    <button id="readBtn" onclick="readFiles()">Read register</button>
+    <button class="sec" onclick="cfgBox.style.display='block'">Settings</button>
+  </div>
+  <div id="msg"></div>
+</div>
+<div class="card" id="prev" style="display:none">
+  <div class="row" style="justify-content:space-between">
+    <div class="legend"><span style="background:#eef8ef">same as app</span><span style="background:#dbe9ff">will change</span><span style="background:#ffe9a8">unsure, please check</span>
+      <small>Codes: P present, D double duty (PP, 2 days), A absent, H holiday, W week off. Blank = leave as is.</small></div>
+    <div class="row">
+      <div><label>Save mode</label><select id="mode" onchange="paint()"><option value="over">Make app match the register</option><option value="blank">Only fill days missing in app</option></select></div>
+      <button onclick="saveAll()" id="saveBtn">Save to app</button>
+    </div>
+  </div>
+  <div id="note" style="margin:8px 0;font-size:13px;color:#556"></div>
+  <div class="wrap"><table id="tbl"></table></div>
+</div>
+</main>
+<script>
+const CK='zb_att_cfg';let CFG={};try{CFG=JSON.parse(localStorage.getItem(CK)||'{}')}catch(e){}
+const $=id=>document.getElementById(id);let DATA=null,ROWS=[],DAYS=31,FNAME='';
+function msg(t,c){$('msg').className=c||'';$('msg').textContent=t}
+function saveCfg(){CFG={url:$('cUrl').value.trim(),key:$('cKey').value.trim()};localStorage.setItem(CK,JSON.stringify(CFG));$('cfgBox').style.display='none';load()}
+async function api(o){const r=await fetch(CFG.url,{method:'POST',body:JSON.stringify(Object.assign({key:CFG.key},o))});const j=await r.json();if(!j.ok)throw new Error(j.err||'Server error');return j}
+function monthRange(){const m=$('month').value;const [y,mo]=m.split('-').map(Number);DAYS=new Date(y,mo,0).getDate();return {from:m+'-01',to:m+'-'+String(DAYS).padStart(2,'0')}}
+async function load(){
+  if(!CFG.url||!CFG.key){$('cfgBox').style.display='block';$('cUrl').value=CFG.url||'';msg('Add the server link and admin key first.','err');return}
+  msg('Loading workers and attendance...');
+  try{DATA=await api(Object.assign({a:'admin'},monthRange()));
+    const sites=[...new Set(DATA.workers.filter(w=>w.active).map(w=>w.site))].sort();const cur=$('site').value;
+    $('site').innerHTML='<option value="">Pick a site</option>'+sites.map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
+    msg('Ready. Pick the site, then choose the register photo, PDF or Excel.','ok');if(ROWS.length)paint()}
+  catch(e){msg('Could not load: '+e.message,'err')}
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const norm=s=>String(s||'').toLowerCase().replace(/\(.*?\)/g,'').replace(/[^a-z]/g,'');
+function crew(){const s=$('site').value;return DATA.workers.filter(w=>w.site===s&&w.active)}
+function matchW(name,hint){const C=crew();const a=norm(hint)||norm(name);if(!a)return '';
+  let w=C.find(x=>norm(x.name)===a)||C.find(x=>norm(x.name)===norm(name));if(w)return w.id;
+  w=C.find(x=>{const b=norm(x.name);return b.length>2&&(a.startsWith(b)||b.startsWith(a))});if(w)return w.id;
+  const f=String(name).toLowerCase().split(/\s+/)[0].replace(/[^a-z]/g,'');w=C.find(x=>f.length>2&&x.name.toLowerCase().split(/\s+/)[0]===f);return w?w.id:''}
+function code(v){let s=String(v==null?'':v).trim().toUpperCase().replace(/\s+/g,'');if(!s)return['',0];
+  let ot=0;const m=s.match(/^([A-Z\/]+)[+\-]?(\d+(\.\d+)?)$/);if(m){s=m[1];ot=Number(m[2])}
+  if(/^(PP|P\/P|\/\/P|\/P|D|2)$/.test(s))return['D',ot];if(/^(P|1|X|✓)$/.test(s))return['P',ot];
+  if(/^(A|0|AB)$/.test(s))return['A',0];if(s==='H')return['H',0];if(/^(W|WO|OFF)$/.test(s))return['W',0];return['',0]}
+function b64(file){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(file)})}
+function shrink(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>{const k=Math.min(1,2400/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',0.9).split(',')[1])};img.onerror=no;img.src=URL.createObjectURL(file)})}
+function parseSheet(aoa){ // find a header row with day numbers
+  let h=-1,dayCol={};for(let i=0;i<Math.min(aoa.length,40);i++){const r=aoa[i]||[],m={};r.forEach((v,j)=>{const n=Number(String(v).trim());if(Number.isInteger(n)&&n>=1&&n<=31&&!(n in m))m[n]=j});if(Object.keys(m).length>=8){h=i;dayCol=m;break}}
+  if(h<0)return null;const first=Math.min(...Object.values(dayCol));const out=[];
+  for(let i=h+1;i<aoa.length;i++){const r=aoa[i]||[];let nm='';for(let j=first-1;j>=0;j--){const v=String(r[j]==null?'':r[j]).trim();if(v&&isNaN(Number(v))){nm=v;break}}
+    if(!nm||/^total/i.test(nm))continue;const days={},ot={};Object.entries(dayCol).forEach(([d,j])=>{const [c,o]=code(r[j]);if(c){days[d]=c;if(o)ot[d]=o}});
+    if(Object.keys(days).length)out.push({name:nm,match:'',days,ot,unsure:[]})}
+  return out}
+async function readFiles(){
+  const fs=[...$('file').files];if(!DATA)return load();if(!$('site').value)return msg('Pick the site first.','err');if(!fs.length)return msg('Choose a file first.','err');
+  FNAME=fs.map(f=>f.name).join(', ').slice(0,30);$('readBtn').disabled=true;
+  try{const files=[];let text='',rows=null;
+    for(const f of fs){const n=f.name.toLowerCase();
+      if(/\.(xlsx|xls|csv)$/.test(n)){const wb=XLSX.read(await f.arrayBuffer());const ws=wb.Sheets[wb.SheetNames[0]];const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:''});
+        const p=parseSheet(aoa);if(p&&p.length&&fs.length===1){rows=p}else text+=XLSX.utils.sheet_to_csv(ws)+'\n'}
+      else if(n.endsWith('.pdf'))files.push({mime:'application/pdf',b64:await b64(f)});
+      else files.push({mime:'image/jpeg',b64:await shrink(f)})}
+    let res={rows:rows||[],notes:''};
+    if(!rows){msg('Reading the register with AI. This takes 30 to 90 seconds...');
+      res=await api({a:'readImg',files,text,month:$('month').value,names:crew().map(w=>w.name)})}
+    ROWS=res.rows.map(r=>({name:r.name,wid:matchW(r.name,r.match),days:Object.fromEntries(Object.entries(r.days||{}).map(([d,v])=>[d,code(v)[0]||String(v).toUpperCase()])),ot:r.ot||{},unsure:(r.unsure||[]).map(String)}));
+    $('note').textContent=(rows?'Read from the Excel file directly. ':'Read by AI'+(res.model?' ('+res.model+')':'')+'. Check yellow cells against the register. ')+(res.notes||'');
+    $('prev').style.display='block';paint();msg(ROWS.length+' workers read. Check the grid, fix anything wrong, then Save to app.','ok')}
+  catch(e){msg('Could not read: '+e.message,'err')}finally{$('readBtn').disabled=false}
+}
+function appSt(wid,d){if(!wid||!DATA)return null;const dt=$('month').value+'-'+String(d).padStart(2,'0');const a=DATA.att.find(x=>x.wid===wid&&x.date===dt);return a?a.st:null}
+function paint(){
+  const C=crew(),mode=$('mode').value;let h='<tr><th>Register name</th><th>App worker</th>';for(let d=1;d<=DAYS;d++)h+='<th>'+d+'</th>';h+='<th>Days</th></tr>';
+  ROWS.forEach((r,i)=>{h+=`<tr><td class="nm">${esc(r.name)}</td><td class="nm"><select onchange="ROWS[${i}].wid=this.value;paint()"><option value="">- skip -</option><option value="NEW" ${r.wid==='NEW'?'selected':''}>+ add as new worker</option>${C.map(w=>`<option value="${w.id}" ${w.id===r.wid?'selected':''}>${esc(w.name)} (${w.id})</option>`).join('')}</select></td>`;
+    let tot=0;for(let d=1;d<=DAYS;d++){const v=r.days[d]||'',a=appSt(r.wid,d);tot+=v==='D'?2:(v==='P'||v==='W')?1:0;
+      let cl='new';if(v){cl=a===v?'same':(mode==='blank'&&a?'same':'diff')}if(r.unsure.includes(String(d)))cl='uns';
+      h+=`<td class="${cl}" title="App: ${a||'none'}"><input value="${v}" maxlength="1" onchange="setC(${i},${d},this.value)"></td>`}
+    h+=`<td class="tot">${tot}</td></tr>`});
+  $('tbl').innerHTML=h}
+function setC(i,d,v){const c=code(v)[0];if(c)ROWS[i].days[d]=c;else delete ROWS[i].days[d];ROWS[i].unsure=ROWS[i].unsure.filter(x=>x!==String(d));paint()}
+async function saveAll(){
+  const site=$('site').value,mode=$('mode').value,m=$('month').value;const todo=[];let newW=0;
+  ROWS.forEach(r=>{if(!r.wid)return;if(r.wid==='NEW')newW++;for(const [d,v] of Object.entries(r.days)){if(!v)continue;const a=r.wid==='NEW'?null:appSt(r.wid,d);if(a===v)continue;if(mode==='blank'&&a)continue;todo.push({r,d,v})}});
+  const uns=ROWS.reduce((n,r)=>n+(r.wid?r.unsure.length:0),0);
+  if(!todo.length)return msg('Nothing to change: the app already matches.','ok');
+  if(!confirm(`Save ${todo.length} day entries for ${site}${newW?' and add '+newW+' new worker(s)':''}?`+(uns?`\n${uns} yellow cells are still unchecked.`:'')))return;
+  $('saveBtn').disabled=true;
+  try{for(const r of ROWS){if(r.wid!=='NEW')continue;const j=await api({a:'saveEmp',by:'Upload',emp:{id:'',name:r.name,type:'Labour',site,mobile:'',pin:'',active:true}});r.wid=j.id}
+    const items=todo.map(t=>({date:m+'-'+String(t.d).padStart(2,'0'),site,wid:t.r.wid,wname:(DATA.workers.find(w=>w.id===t.r.wid)||{name:t.r.name}).name,st:t.v,inT:'',outT:'',ot:Number(t.r.ot[t.d])||0,time:new Date().toTimeString().slice(0,5)}));
+    for(let i=0;i<items.length;i+=60){msg('Saving '+Math.min(i+60,items.length)+' of '+items.length+'...');await api({a:'mark',by:'Upload: '+FNAME,items:items.slice(i,i+60)})}
+    msg('Saved '+items.length+' entries.','ok');await load()}
+  catch(e){msg('Save stopped: '+e.message+'. Entries before this point were saved.','err')}finally{$('saveBtn').disabled=false}
+}
+$('month').value=new Date().toISOString().slice(0,7);$('month').onchange=load;$('site').onchange=()=>{if(ROWS.length){ROWS.forEach(r=>r.wid=matchW(r.name,''));paint()}};
+load();
+</script></body></html>
