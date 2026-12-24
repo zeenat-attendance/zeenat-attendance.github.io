@@ -20,7 +20,7 @@ table{border-collapse:collapse;font-size:12px}
 th,td{border:1px solid #dde3ec;padding:0;text-align:center}
 th{background:#eef2f7;position:sticky;top:0;z-index:1;padding:4px}
 td.nm{text-align:left;padding:2px 4px;white-space:nowrap;background:#fff;position:sticky;left:0}
-td input{width:26px;border:0;text-align:center;padding:4px 0;border-radius:0;background:transparent;text-transform:uppercase}
+td input{width:30px;border:0;text-align:center;padding:4px 0;border-radius:0;background:transparent;text-transform:uppercase}
 td.same{background:#eef8ef}td.diff{background:#dbe9ff}td.uns{background:#ffe9a8}td.new{background:#fff}td.kept{background:#e9e9e9;color:#888}
 td.tot{padding:2px 6px;font-weight:600}
 .legend span{display:inline-block;padding:2px 8px;margin-right:6px;border-radius:4px;font-size:12px}
@@ -49,7 +49,7 @@ small{color:#667}
 <div class="card" id="prev" style="display:none">
   <div class="row" style="justify-content:space-between">
     <div class="legend"><span style="background:#eef8ef">same as app</span><span style="background:#dbe9ff">will be added</span><span style="background:#e9e9e9">already in app, kept</span><span style="background:#ffe9a8">unsure, please check</span>
-      <small>Codes: P present, D double duty (PP, 2 days), A absent, H holiday, W week off. Blank = leave as is.</small></div>
+      <small>Codes: P present, D double duty (PP, 2 days), A absent, H holiday, W week off. A number after the code is OT hours (P2 = present + 2 h OT). Blank = leave as is. In fill mode, OT is also added to days already in the app that have no OT.</small></div>
     <div class="row">
       <div><label>Save mode</label><select id="mode" onchange="paint()"><option value="blank" selected>Only fill days missing in app (keep existing)</option><option value="over">Overwrite: make app match the register</option></select></div>
       <button onclick="saveAll()" id="saveBtn">Save to app</button>
@@ -61,6 +61,7 @@ small{color:#667}
 </main>
 <script>
 const CK='zb_att_cfg';let CFG={};try{CFG=JSON.parse(localStorage.getItem(CK)||'{}')}catch(e){}
+const PROMPT="You are reading a handwritten or printed monthly ATTENDANCE REGISTER from an Indian worksite (photo, scan, PDF or spreadsheet text). It may be written in Hindi or English.\nStep 1: find the header row of day numbers (1 to 31). The register may span two pages with a binding gap or an extra vertical line between columns; always map each mark to the day number written at the top of ITS OWN column, never by counting cells.\nStep 2: for each worker row, read every cell left to right. Only output days that actually have a mark written in that worker's cell. Many registers are filled only up to a certain day; columns after that are empty and must NOT appear. Never fill in a day by guessing a pattern.\nMarks: P = present; PP or P/P or //P (two Ps or a P with slashes) = double duty, write D; A = absent; H = holiday; W = weekly off; blank or dash = nothing (omit that day).\nOvertime: hours written beside or under a mark are OT. Examples: \"P 2 \u0918\u0902\u091f\u093e\", \"2 \u0918\u0902\u091f\u0947\", \"2 ghanta\", \"2 hr\", \"P2\", \"P+4\", \"OT 3\". Put the number in \"ot\" for that day (2 \u0918\u0902\u091f\u093e = 2). Check every cell for small writing under the mark.\nWatch for rows that drift: if the marks of a row sit one line above or below its name, follow the handwriting line and assign marks to the correct worker by row order.\nKnown workers at this site (match names to these when they clearly refer to the same person, including Hindi spellings, else keep the name as written): {NAMES}\n{MONTH}\nReturn ONLY JSON: {\"month\":\"YYYY-MM or empty\",\"last_day\":number of the last day column that has any mark,\"rows\":[{\"name\":\"as written\",\"match\":\"known name or empty\",\"days\":{\"1\":\"P\",\"2\":\"D\"},\"ot\":{\"7\":2},\"unsure\":[\"7\"]}],\"notes\":\"anything unclear\"}\nList in \"unsure\" the day numbers you could not read confidently.\n";
 const $=id=>document.getElementById(id);let DATA=null,ROWS=[],DAYS=31,FNAME='';
 function msg(t,c){$('msg').className=c||'';$('msg').textContent=t}
 function saveCfg(){CFG={url:$('cUrl').value.trim(),key:$('cKey').value.trim()};localStorage.setItem(CK,JSON.stringify(CFG));$('cfgBox').style.display='none';load()}
@@ -106,32 +107,36 @@ async function readFiles(){
       else files.push({mime:'image/jpeg',b64:await shrink(f)})}
     let res={rows:rows||[],notes:''};
     if(!rows){msg('Reading the register with AI. This takes 30 to 90 seconds...');
-      res=await api({a:'readImg',files,text,month:$('month').value,names:crew().map(w=>w.name)})}
-    ROWS=res.rows.map(r=>({name:r.name,wid:matchW(r.name,r.match),days:Object.fromEntries(Object.entries(r.days||{}).map(([d,v])=>[d,code(v)[0]||String(v).toUpperCase()])),ot:r.ot||{},unsure:(r.unsure||[]).map(String)}));
+      res=await api({a:'readImg',files,text,month:$('month').value,names:crew().map(w=>w.name),prompt:PROMPT.replace('{NAMES}',crew().map(w=>w.name).join(', ')).replace('{MONTH}','The register is for month '+$('month').value+'.'),models:['gemini-3-flash-preview','gemini-3.5-flash','gemini-flash-latest','gemini-3.5-flash-lite']})}
+    const LD=Number(res.last_day)||0;ROWS=res.rows.map(r=>({name:r.name,wid:matchW(r.name,r.match),days:Object.fromEntries(Object.entries(r.days||{}).filter(([d])=>!LD||Number(d)<=LD).map(([d,v])=>[d,code(v)[0]||String(v).toUpperCase()])),ot:Object.fromEntries(Object.entries(r.ot||{}).filter(([d,o])=>Number(o)>0&&(!LD||Number(d)<=LD)).map(([d,o])=>[d,Number(o)])),unsure:(r.unsure||[]).map(String)}));
     $('note').textContent=(rows?'Read from the Excel file directly. ':'Read by AI'+(res.model?' ('+res.model+')':'')+'. Check yellow cells against the register. ')+(res.notes||'');
     $('prev').style.display='block';paint();msg(ROWS.length+' workers read. Check the grid, fix anything wrong, then Save to app.','ok')}
   catch(e){msg('Could not read: '+e.message,'err')}finally{$('readBtn').disabled=false}
 }
-function appSt(wid,d){if(!wid||!DATA)return null;const dt=$('month').value+'-'+String(d).padStart(2,'0');const a=DATA.att.find(x=>x.wid===wid&&x.date===dt);return a?a.st:null}
+function appRec(wid,d){if(!wid||wid==='NEW'||!DATA)return null;const dt=$('month').value+'-'+String(d).padStart(2,'0');return DATA.att.find(x=>x.wid===wid&&x.date===dt)||null}
+function appSt(wid,d){const a=appRec(wid,d);return a?a.st:null}
+function plan(r,d,mode){const v=r.days[d]||'',o=Number(r.ot[d])||0,a=appRec(r.wid,d);if(!v)return{cl:'new'};if(!a)return{cl:'diff',st:v,ot:o};const ao=Number(a.ot)||0;
+  if(a.st===v&&ao===o)return{cl:'same'};if(mode==='over')return{cl:'diff',st:v,ot:o,a};
+  if(!ao&&o>0)return{cl:'diff',st:a.st,ot:o,a};return{cl:'kept'}}
 function paint(){
   const C=crew(),mode=$('mode').value;let h='<tr><th>Register name</th><th>App worker</th>';for(let d=1;d<=DAYS;d++)h+='<th>'+d+'</th>';h+='<th>Days</th></tr>';
   ROWS.forEach((r,i)=>{h+=`<tr><td class="nm">${esc(r.name)}</td><td class="nm"><select onchange="ROWS[${i}].wid=this.value;paint()"><option value="">- skip -</option><option value="NEW" ${r.wid==='NEW'?'selected':''}>+ add as new worker</option>${C.map(w=>`<option value="${w.id}" ${w.id===r.wid?'selected':''}>${esc(w.name)} (${w.id})</option>`).join('')}</select></td>`;
-    let tot=0;for(let d=1;d<=DAYS;d++){const v=r.days[d]||'',a=appSt(r.wid,d);tot+=v==='D'?2:(v==='P'||v==='W')?1:0;
-      let cl='new';if(v){cl=a===v?'same':(mode==='blank'&&a?'kept':'diff')}if(r.unsure.includes(String(d))&&cl!=='kept'&&cl!=='same')cl='uns';
-      h+=`<td class="${cl}" title="App: ${a||'none'}"><input value="${v}" maxlength="1" onchange="setC(${i},${d},this.value)"></td>`}
+    let tot=0;for(let d=1;d<=DAYS;d++){const v=r.days[d]||'',o=Number(r.ot[d])||0,ar=appRec(r.wid,d),a=ar?ar.st+(Number(ar.ot)?' +'+ar.ot+'h OT':''):null;tot+=v==='D'?2:(v==='P'||v==='W')?1:0;
+      let cl=plan(r,d,mode).cl;if(r.unsure.includes(String(d))&&cl!=='kept'&&cl!=='same')cl='uns';
+      h+=`<td class="${cl}" title="App: ${a||'none'}"><input value="${v}${o?o:''}" maxlength="4" onchange="setC(${i},${d},this.value)"></td>`}
     h+=`<td class="tot">${tot}</td></tr>`});
   $('tbl').innerHTML=h}
-function setC(i,d,v){const c=code(v)[0];if(c)ROWS[i].days[d]=c;else delete ROWS[i].days[d];ROWS[i].unsure=ROWS[i].unsure.filter(x=>x!==String(d));paint()}
+function setC(i,d,v){const [c,o]=code(v);if(c)ROWS[i].days[d]=c;else delete ROWS[i].days[d];if(c&&o)ROWS[i].ot[d]=o;else delete ROWS[i].ot[d];ROWS[i].unsure=ROWS[i].unsure.filter(x=>x!==String(d));paint()}
 async function saveAll(){
   const site=$('site').value,mode=$('mode').value,m=$('month').value;const todo=[];let newW=0;
-  ROWS.forEach(r=>{if(!r.wid)return;if(r.wid==='NEW')newW++;for(const [d,v] of Object.entries(r.days)){if(!v)continue;const a=r.wid==='NEW'?null:appSt(r.wid,d);if(a===v)continue;if(mode==='blank'&&a)continue;todo.push({r,d,v})}});
+  ROWS.forEach(r=>{if(!r.wid)return;if(r.wid==='NEW')newW++;for(const d of Object.keys(r.days)){const p=plan(r,d,mode);if(p.cl==='diff')todo.push({r,d,v:p.st,ot:p.ot,a:p.a})}});
   const uns=ROWS.reduce((n,r)=>n+(r.wid?r.unsure.length:0),0);
   if(!todo.length)return msg('Nothing to change: the app already matches.','ok');
   if(mode==='over'&&!confirm('Overwrite mode will replace days already in the app. Continue?'))return;
   if(!confirm(`Save ${todo.length} day entries for ${site}${newW?' and add '+newW+' new worker(s)':''}?`+(uns?`\n${uns} yellow cells are still unchecked.`:'')))return;
   $('saveBtn').disabled=true;
   try{for(const r of ROWS){if(r.wid!=='NEW')continue;const j=await api({a:'saveEmp',by:'Upload',emp:{id:'',name:r.name,type:'Labour',site,mobile:'',pin:'',active:true}});r.wid=j.id}
-    const items=todo.map(t=>({date:m+'-'+String(t.d).padStart(2,'0'),site,wid:t.r.wid,wname:(DATA.workers.find(w=>w.id===t.r.wid)||{name:t.r.name}).name,st:t.v,inT:'',outT:'',ot:Number(t.r.ot[t.d])||0,time:new Date().toTimeString().slice(0,5)}));
+    const items=todo.map(t=>({date:m+'-'+String(t.d).padStart(2,'0'),site,wid:t.r.wid,wname:(DATA.workers.find(w=>w.id===t.r.wid)||{name:t.r.name}).name,st:t.v,inT:t.a?t.a.inT||'':'',outT:t.a?t.a.outT||'':'',ot:t.ot||0,time:new Date().toTimeString().slice(0,5)}));
     for(let i=0;i<items.length;i+=60){msg('Saving '+Math.min(i+60,items.length)+' of '+items.length+'...');await api({a:'mark',by:'Upload: '+FNAME,items:items.slice(i,i+60)})}
     msg('Saved '+items.length+' entries.','ok');await load()}
   catch(e){msg('Save stopped: '+e.message+'. Entries before this point were saved.','err')}finally{$('saveBtn').disabled=false}
